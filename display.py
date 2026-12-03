@@ -90,7 +90,7 @@ def main():
     try:
         session = CoreSession(CORE_PATH, rom_path)
 
-        pygame.display.set_caption("GBA Player")
+        pygame.display.set_caption("Crash Bandicoot XS")
         screen = pygame.display.set_mode(WINDOW_SIZE)
         clock = pygame.time.Clock()
         running = True

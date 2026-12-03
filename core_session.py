@@ -2,6 +2,7 @@ import ctypes
 from pathlib import Path
 
 from core_loader import LibretroCore
+from sound import SoundOutput
 
 
 RETRO_ENVIRONMENT_SET_PIXEL_FORMAT = 10
@@ -60,10 +61,15 @@ class CoreSession:
         self.initialized = False
         self.game_loaded = False
 
+        self.sound = SoundOutput()
+
+        # Храним ROM и байтовый путь, пока ядро работает.
         self.rom_buffer = ctypes.create_string_buffer(
             self.rom_path.read_bytes()
         )
+        self.rom_path_bytes = str(self.rom_path).encode("utf-8")
 
+        # Сохраняем callbacks в атрибутах, чтобы Python не удалил их.
         self.env_cb = EnvironmentCallback(self._environment)
         self.video_cb = VideoCallback(self._video_refresh)
         self.audio_cb = AudioSampleCallback(self._audio_sample)
@@ -76,7 +82,9 @@ class CoreSession:
         functions["retro_set_environment"].argtypes = [EnvironmentCallback]
         functions["retro_set_video_refresh"].argtypes = [VideoCallback]
         functions["retro_set_audio_sample"].argtypes = [AudioSampleCallback]
-        functions["retro_set_audio_sample_batch"].argtypes = [AudioBatchCallback]
+        functions["retro_set_audio_sample_batch"].argtypes = [
+            AudioBatchCallback
+        ]
         functions["retro_set_input_poll"].argtypes = [InputPollCallback]
         functions["retro_set_input_state"].argtypes = [InputStateCallback]
 
@@ -93,7 +101,7 @@ class CoreSession:
         self.initialized = True
 
         self.game_info = GameInfo(
-            str(self.rom_path).encode("utf-8"),
+            self.rom_path_bytes,
             ctypes.cast(self.rom_buffer, ctypes.c_void_p),
             len(self.rom_buffer.raw) - 1,
             None,
@@ -104,11 +112,15 @@ class CoreSession:
         ]
         functions["retro_load_game"].restype = ctypes.c_bool
 
-        if not functions["retro_load_game"](ctypes.byref(self.game_info)):
+        loaded = functions["retro_load_game"](
+            ctypes.byref(self.game_info)
+        )
+        if not loaded:
             self.close()
             raise RuntimeError("Ядро не смогло загрузить выбранный ROM.")
 
         self.game_loaded = True
+
         functions["retro_run"].argtypes = []
         functions["retro_run"].restype = None
 
@@ -148,31 +160,38 @@ class CoreSession:
         self.frame_size = (width, height)
 
     def _audio_sample(self, left, right):
+        # Ядро обычно передаёт звук пакетами через _audio_batch.
         pass
 
     def _audio_batch(self, samples, frames):
+        if samples and frames > 0:
+            self.sound.push(samples, frames)
         return frames
 
     def _input_poll(self):
         pass
 
     def _input_state(self, port, device, index, button_id):
+        # RETRO_DEVICE_JOYPAD = 1; используем первый порт.
         if device != 1 or port != 0:
             return 0
+
         return int(button_id in self.buttons)
 
     def run_frame(self):
         self.core.functions["retro_run"]()
 
     def close(self):
-        functions = self.core.functions
-
-        if self.game_loaded and "retro_unload_game" in functions:
-            functions["retro_unload_game"]()
+        if getattr(self, "game_loaded", False):
+            self.core.functions["retro_unload_game"]()
             self.game_loaded = False
 
-        if self.initialized and "retro_deinit" in functions:
-            functions["retro_deinit"]()
+        if getattr(self, "initialized", False):
+            self.core.functions["retro_deinit"]()
             self.initialized = False
 
-        self.core.close()
+        if getattr(self, "sound", None) is not None:
+            self.sound.close()
+
+        if getattr(self, "core", None) is not None:
+            self.core.close()

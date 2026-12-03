@@ -1,6 +1,12 @@
 import tkinter as tk
 from tkinter import filedialog, messagebox
 from pathlib import Path
+from AntiName import validate_rom_name
+def validate_rom_name(rom_path):
+rom_path = filedialog.askopenfilename()
+
+if rom_path and validate_rom_name(rom_path):
+    core_session.load_rom(rom_path)
 
 
 class EmulatorApp:
@@ -86,3 +92,9 @@ if __name__ == "__main__":
     root = tk.Tk()
     EmulatorApp(root)
     root.mainloop()
+session = CoreSession(core_path, rom_path)
+display = GameDisplay(session.settings)
+from display import Display
+
+session = CoreSession(core_path, rom_path)
+Display(session).run()
